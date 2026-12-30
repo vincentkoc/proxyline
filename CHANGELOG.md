@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep Undici dispatcher requests pending during an in-flight CONNECT handshake when the caller cancels, then honor cancellation if the tunnel opens.
 - Run the coverage matrix, package checks, and docs build on pushes to `integration/qualify-*` so maintainers can verify a commit before landing it on `main`.
 
 ## 0.5.1 - 2026-12-22

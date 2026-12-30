@@ -2549,6 +2549,51 @@ test("dispatcher destruction preserves the caller's error for active proxy reque
   }
 });
 
+test("dispatcher request cancellation waits for a held CONNECT to finish", { timeout: 8000 }, async () => {
+  const proxy = http.createServer();
+  proxy.listen(0, "127.0.0.1");
+  await once(proxy, "listening");
+  const proxyUrl = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+  const owner = installGlobalProxy({ mode: "managed", proxyUrl });
+  const dispatcher = owner.createUndiciDispatcher();
+  const controller = new AbortController();
+  const callerError = new Error("caller cancelled during CONNECT");
+  let socket: Duplex | undefined;
+  let settlements = 0;
+  try {
+    const connecting = once(proxy, "connect", { signal: AbortSignal.timeout(2500) });
+    const result = new Promise<Error | null>(resolve => {
+      dispatcher.request({ origin: "https://origin.test", path: "/", method: "GET", signal: controller.signal },
+        error => {
+          settlements++;
+          resolve(error);
+        });
+    });
+    const [request, peer] = await connecting as [http.IncomingMessage, Duplex];
+    socket = peer;
+    assert.equal(request.url, "origin.test:443");
+    assert.equal(getEventListeners(controller.signal, "abort").length, 1);
+    const closed = once(peer, "close", { signal: AbortSignal.timeout(2500) });
+    controller.abort(callerError);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(settlements, 0);
+    assert.equal(peer.destroyed, false);
+    peer.end("HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    const [error] = await Promise.all([result, closed]);
+    assert.notEqual(error, callerError);
+    assert.equal((error as NodeJS.ErrnoException | null)?.code, "UND_ERR_ABORTED");
+    assert.match(error?.message ?? "", /503/);
+    await dispatcher.destroy();
+    assert.equal(settlements, 1);
+    assert.equal(getEventListeners(controller.signal, "abort").length, 0);
+  } finally {
+    socket?.destroy();
+    await dispatcher.destroy();
+    owner.stop();
+    await proxy[Symbol.asyncDispose]();
+  }
+});
+
 test("dispatcher handlers keep their receiver without reading callback metadata", async () => {
   const peer = http.createServer((_req, res) => res.end("ok"));
   peer.listen(0, "127.0.0.1");

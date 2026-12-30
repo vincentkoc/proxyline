@@ -908,11 +908,11 @@ class RoutingDispatcher extends Dispatcher {
       if (outgoing === fields) return this.dispatch(options, handler);
       let copied: Dispatcher.DispatchOptions;
       try {
-        copied = { ...options, ...outgoing };
+        copied = { ...options };
       } catch (error) {
         return reportDispatchError(handler, error);
       }
-      return this.dispatch(copied, handler);
+      return this.dispatch(copied, handler, outgoing);
     };
     return Reflect.apply(super.request, { dispatch: submit }, [fields, callback]);
   }
@@ -920,6 +920,7 @@ class RoutingDispatcher extends Dispatcher {
   public override dispatch(
     options: Dispatcher.DispatchOptions,
     handler: Dispatcher.DispatchHandler,
+    queuedRequestOptions?: Dispatcher.DispatchOptions,
   ): boolean {
     if (this.#closedError !== undefined) return reportDispatchError(handler, this.#closedError);
     let proxy: UndiciProxyAgent | undefined;
@@ -930,6 +931,9 @@ class RoutingDispatcher extends Dispatcher {
       const proxyUrl = url === undefined ? "" : this.#resolver.getProxyForUrl(url, "undici", outgoing.path);
       // A bypass callback may synchronously close the dispatcher.
       if (this.#closedError !== undefined) throw this.#closedError;
+      if (queuedRequestOptions && !url?.startsWith("https:")) {
+        outgoing = { ...outgoing, ...queuedRequestOptions };
+      }
       if (proxyUrl !== "") {
         proxy = this.#proxyDispatcher(proxyUrl);
         if (url?.startsWith("http:")) outgoing = httpForwardOptions(outgoing);
